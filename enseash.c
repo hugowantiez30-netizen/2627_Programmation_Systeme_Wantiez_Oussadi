@@ -9,6 +9,9 @@
 #define WELCOME_MSG "Bienvenue dans le Shell ENSEA.\nPour quitter, tapez 'exit'.\n"
 #define PROMPT "enseash % "
 #define EXEC_ERROR_MSG "Command not found\n"
+#define EXIT_CMD "exit"
+#define BYE_MSG "Bye bye...\n"
+#define NEW_LINE "\n"
 
 // Write a message on the standard output
 void display(const char *msg)
@@ -61,7 +64,9 @@ int main(void)
     while (1) {
         display(PROMPT);
 
+        // <ctrl>+d (end of input): go to a new line, since the cursor is still after the prompt
         if (read_command(command) <= 0) {
+            display(NEW_LINE);
             break;
         }
 
@@ -70,8 +75,13 @@ int main(void)
             continue;
         }
 
+        if (strncmp(command, EXIT_CMD, MAX_CMD_SIZE) == 0) {
+            break;
+        }
+
         execute_command(command);
     }
 
-    return 0;
+    display(BYE_MSG);
+    return EXIT_SUCCESS;
 }
