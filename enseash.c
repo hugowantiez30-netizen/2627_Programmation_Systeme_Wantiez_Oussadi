@@ -2,16 +2,20 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <time.h>
 #include <sys/wait.h>
 
 #define MAX_MSG_SIZE 256
 #define MAX_CMD_SIZE 128
 #define MAX_PROMPT_SIZE 64
 
+#define NS_PER_MS 1000000
+#define MS_PER_S 1000
+
 #define WELCOME_MSG "Bienvenue dans le Shell ENSEA.\nPour quitter, tapez 'exit'.\n"
 #define PROMPT "enseash % "
-#define PROMPT_EXIT_FORMAT "enseash [exit:%d] %% "
-#define PROMPT_SIGNAL_FORMAT "enseash [sign:%d] %% "
+#define PROMPT_EXIT_FORMAT "enseash [exit:%d|%ldms] %% "
+#define PROMPT_SIGNAL_FORMAT "enseash [sign:%d|%ldms] %% "
 #define EXEC_ERROR_MSG "Command not found\n"
 #define EXIT_CMD "exit"
 #define BYE_MSG "Bye bye...\n"
@@ -38,10 +42,23 @@ ssize_t read_command(char *command)
     return nb_read;
 }
 
-// Run a simple command (without arguments) in a child process,
-// wait for it to finish and return its status (as filled by wait)
-int execute_command(const char *command)
+// Return the time elapsed between start and end, in milliseconds
+long elapsed_ms(struct timespec start, struct timespec end)
 {
+    return (end.tv_sec - start.tv_sec) * MS_PER_S
+           + (end.tv_nsec - start.tv_nsec) / NS_PER_MS;
+}
+
+// Run a simple command (without arguments) in a child process,
+// wait for it to finish and return its status (as filled by wait).
+// The execution time is stored in *duration_ms.
+int execute_command(const char *command, long *duration_ms)
+{
+    struct timespec start, end;
+
+    // Start the timer just before creating the child
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
     pid_t pid = fork();
 
     if (pid == 0) {
@@ -56,17 +73,23 @@ int execute_command(const char *command)
     // Parent: wait for the child to end before showing the prompt again
     int status;
     wait(&status);
+
+    // Stop the timer once the command is over
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    *duration_ms = elapsed_ms(start, end);
+
     return status;
 }
 
 // Build the prompt showing how the previous command ended:
-// its exit code if it returned normally, or the signal that killed it
-void build_prompt(char *prompt, int status)
+// its exit code if it returned normally, or the signal that killed it,
+// followed by its execution time
+void build_prompt(char *prompt, int status, long duration_ms)
 {
     if (WIFEXITED(status)) {
-        snprintf(prompt, MAX_PROMPT_SIZE, PROMPT_EXIT_FORMAT, WEXITSTATUS(status));
+        snprintf(prompt, MAX_PROMPT_SIZE, PROMPT_EXIT_FORMAT, WEXITSTATUS(status), duration_ms);
     } else if (WIFSIGNALED(status)) {
-        snprintf(prompt, MAX_PROMPT_SIZE, PROMPT_SIGNAL_FORMAT, WTERMSIG(status));
+        snprintf(prompt, MAX_PROMPT_SIZE, PROMPT_SIGNAL_FORMAT, WTERMSIG(status), duration_ms);
     }
 }
 
@@ -99,8 +122,9 @@ int main(void)
             break;
         }
 
-        int status = execute_command(command);
-        build_prompt(prompt, status);
+        long duration_ms;
+        int status = execute_command(command, &duration_ms);
+        build_prompt(prompt, status, duration_ms);
     }
 
     display(BYE_MSG);
