@@ -8,6 +8,7 @@
 #define MAX_MSG_SIZE 256
 #define MAX_CMD_SIZE 128
 #define MAX_PROMPT_SIZE 64
+#define MAX_ARGS 16
 
 #define NS_PER_MS 1000000
 #define MS_PER_S 1000
@@ -18,6 +19,7 @@
 #define PROMPT_SIGNAL_FORMAT "enseash [sign:%d|%ldms] %% "
 #define EXEC_ERROR_MSG "Command not found\n"
 #define EXIT_CMD "exit"
+#define ARG_SEPARATORS " \t"
 #define BYE_MSG "Bye bye...\n"
 #define NEW_LINE "\n"
 
@@ -42,6 +44,22 @@ ssize_t read_command(char *command)
     return nb_read;
 }
 
+// Split the command line into words (program name then its arguments).
+// argv is filled with pointers into command and ends with NULL, as execvp expects.
+void parse_command(char *command, char *argv[])
+{
+    int argc = 0;
+    char *word = strtok(command, ARG_SEPARATORS);
+
+    // Keep the last slot of argv for the final NULL
+    while (word != NULL && argc < MAX_ARGS - 1) {
+        argv[argc] = word;
+        argc++;
+        word = strtok(NULL, ARG_SEPARATORS);
+    }
+    argv[argc] = NULL;
+}
+
 // Return the time elapsed between start and end, in milliseconds
 long elapsed_ms(struct timespec start, struct timespec end)
 {
@@ -49,10 +67,10 @@ long elapsed_ms(struct timespec start, struct timespec end)
            + (end.tv_nsec - start.tv_nsec) / NS_PER_MS;
 }
 
-// Run a simple command (without arguments) in a child process,
+// Run a command (with its arguments) in a child process,
 // wait for it to finish and return its status (as filled by wait).
 // The execution time is stored in *duration_ms.
-int execute_command(const char *command, long *duration_ms)
+int execute_command(char *argv[], long *duration_ms)
 {
     struct timespec start, end;
 
@@ -63,9 +81,9 @@ int execute_command(const char *command, long *duration_ms)
 
     if (pid == 0) {
         // Child: replace the process image by the requested program
-        execlp(command, command, (char *)NULL);
+        execvp(argv[0], argv);
 
-        // execlp only returns if the command could not be executed
+        // execvp only returns if the command could not be executed
         display(EXEC_ERROR_MSG);
         exit(EXIT_FAILURE);
     }
@@ -97,6 +115,7 @@ int main(void)
 {
     char command[MAX_CMD_SIZE];
     char prompt[MAX_PROMPT_SIZE];
+    char *argv[MAX_ARGS];
 
     display(WELCOME_MSG);
 
@@ -113,17 +132,19 @@ int main(void)
             break;
         }
 
-        // Empty line: just show the prompt again
-        if (command[0] == '\0') {
+        parse_command(command, argv);
+
+        // Empty line (or only spaces): just show the prompt again
+        if (argv[0] == NULL) {
             continue;
         }
 
-        if (strncmp(command, EXIT_CMD, MAX_CMD_SIZE) == 0) {
+        if (strncmp(argv[0], EXIT_CMD, MAX_CMD_SIZE) == 0) {
             break;
         }
 
         long duration_ms;
-        int status = execute_command(command, &duration_ms);
+        int status = execute_command(argv, &duration_ms);
         build_prompt(prompt, status, duration_ms);
     }
 
